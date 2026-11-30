@@ -102,10 +102,10 @@ impl Brain {
         self.is_running.store(true, Ordering::Release);
 
         let running = Arc::clone(&self.is_running);
-        let mut local_control = self.control.clone();
+        let local_control = self.control.clone();
 
         self.handle = Some(thread::spawn(move || {
-            let mut output_history = [[false; OUTPUT_NEURONS]; OUTPUT_SAMPLE];
+            // let mut output_history = [[false; OUTPUT_NEURONS]; OUTPUT_SAMPLE];
             let mut last_run = [false; TOTAL_NEURONS];
 
             while running.load(Ordering::Acquire) {
@@ -115,21 +115,23 @@ impl Brain {
                     .each_mut()
                     .map(|n| n.activate(input_snapshot, &last_run, dope));
 
-                if let Some(&output) = current_run.last_chunk::<OUTPUT_NEURONS>() {
-					output_history.rotate_right(1);
-                    output_history[0] = output;
-                }
+                // if let Some(&output) = current_run.last_chunk::<OUTPUT_NEURONS>() {
+				// 	output_history.rotate_right(1);
+                //     output_history[0] = output;
+                // }
 
-                let mut numeric_output = [0.0; OUTPUT_NEURONS];
-                for output in output_history {
-                    for i in 0..OUTPUT_NEURONS {
-                        if output[i] {
-                            numeric_output[i] += 1.0 / (OUTPUT_NEURONS * OUTPUT_SAMPLE) as f32;
-                        }
-                    }
-                }
+                // let mut numeric_output = [0.0; OUTPUT_NEURONS];
+                // for output in output_history {
+                //     for i in 0..OUTPUT_NEURONS {
+                //         if output[i] {
+                //             numeric_output[i] += 1.0 / (OUTPUT_NEURONS * OUTPUT_SAMPLE) as f32;
+                //         }
+                //     }
+                // }
 
-                local_control.set_outputs(numeric_output);
+				if let Some(&output) = current_run.last_chunk::<OUTPUT_NEURONS>() {
+					local_control.set_outputs(output.map(|b| if b {1.0} else {0.0}));
+                }
 
                 last_run = current_run;
             }

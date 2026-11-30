@@ -1,12 +1,12 @@
 use crate::brain::BrainControl;
 use crate::constants::{
-    AGENT_RADIUS, ARENA_HEIGHT, ARENA_WIDTH, ENEMY_COUNT, ENEMY_RADIUS, FEELER_COUNT, FEELER_LENGTH, FOOD_COUNT, FOOD_DOPAMINE_BONUS, FOOD_RADIUS, HUNGER_DOPAMINE_DRAIN_PER_SEC, HUNGER_INPUT_MAX_SECS, INPUT_NEURONS, OUTPUT_NEURONS, SMELL_RANGE, VISION_FOV_RAD, VISION_RANGE, VISION_RAYS,
+    AGENT_RADIUS, ARENA_HEIGHT, ARENA_WIDTH, ENEMY_COUNT, ENEMY_RADIUS, FEELER_COUNT, FEELER_LENGTH, FOOD_COUNT, FOOD_DOPAMINE_BONUS, FOOD_RADIUS, HUNGER_DOPAMINE_DRAIN_PER_SEC, HUNGER_INPUT_MAX_SECS, INPUT_NEURONS, OUTPUT_NEURONS, OUTPUT_SENSITIVITY, SMELL_RANGE, VISION_FOV_RAD, VISION_RANGE, VISION_RAYS,
 };
 use ::rand::{Rng, RngExt};
 use macroquad::prelude::*;
 
-const MOVE_SPEED: f32 = 175.0;
-const TURN_SPEED: f32 = 3.2;
+const MOVE_SPEED: f32 = 2500.0;
+const TURN_SPEED: f32 = 15.0;
 const FEELER_ANGLES: [f32; FEELER_COUNT] = [-1.1, -0.4, 0.4, 1.1];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -146,28 +146,15 @@ impl Game {
         brain.set_inputs(inputs);
 
         // 2. Read 4-bit movement outputs: [forward, backward, turn_left, turn_right]
-        let bits = if self.manual_mode {
-            [
-                is_key_down(KeyCode::W) || is_key_down(KeyCode::Up),
-                is_key_down(KeyCode::S) || is_key_down(KeyCode::Down),
-                is_key_down(KeyCode::A) || is_key_down(KeyCode::Left),
-                is_key_down(KeyCode::D) || is_key_down(KeyCode::Right),
-            ]
-        } else {
-            let raw = brain.get_outputs();
-            [raw[0] > 0.0, raw[1] > 0.0, raw[2] > 0.0, raw[3] > 0.0]
-        };
-        self.last_bits = bits;
+		let output = brain.get_outputs();
+		// let bits = [raw[0] > OUTPUT_SENSITIVITY, raw[1] > OUTPUT_SENSITIVITY, raw[2] > OUTPUT_SENSITIVITY, raw[3] > OUTPUT_SENSITIVITY]
+        // self.last_bits = bits;
 
         // 3. Move circle agent
-        if bits[2] {
-            self.agent.angle -= TURN_SPEED * dt;
-        }
-        if bits[3] {
-            self.agent.angle += TURN_SPEED * dt;
-        }
+		self.agent.angle += TURN_SPEED * dt * (output[3] - output[2]);
 
-        let move_dir = (if bits[0] { 1.0 } else { 0.0 }) - (if bits[1] { 1.0 } else { 0.0 });
+        // let move_dir = (if bits[0] { 1.0 } else { 0.0 }) - (if bits[1] { 1.0 } else { 0.0 });
+		let move_dir = output[0] - output[1];
         self.agent.x += self.agent.angle.cos() * move_dir * MOVE_SPEED * dt;
         self.agent.y += self.agent.angle.sin() * move_dir * MOVE_SPEED * dt;
 

@@ -52,3 +52,4 @@ pub const HUNGER_INPUT_MAX_SECS: f32 = 30.0;
 /// Dopamine lost per second while the agent goes without eating.
 pub const HUNGER_DOPAMINE_DRAIN_PER_SEC: f32 = 1.0;
 pub const FOOD_DOPAMINE_BONUS: f32 = 10.0;
+pub const OUTPUT_SENSITIVITY: f32 = 0.25;
