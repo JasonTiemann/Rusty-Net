@@ -8,15 +8,13 @@ pub const EXTRA_INPUTS: usize = 3;
 pub const INPUT_NEURONS: usize = VISION_RAYS * 2 + FEELER_COUNT * 3 + EXTRA_INPUTS;
 // pub const INPUT_NEURONS: usize = 2;
 pub const OUTPUT_NEURONS: usize = 4;
-pub const TOTAL_NEURONS: usize = 128;
+pub const TOTAL_NEURONS: usize = (INPUT_NEURONS + OUTPUT_NEURONS) * 3;
 
-pub const OUTPUT_SAMPLE: usize = 4;
-
-pub const TRIGGER_THRESHOLD: f32 = 5.0;
+pub const TRIGGER_THRESHOLD: f32 = 3.0;
 pub const INPUT_NEURON_BASE_THRESHOLD: f32 = 0.5;
 pub const BASELINE_REGRESSION_SPEED: f32 = 0.1;
 
-pub const STARTING_DENDRITE_COUNT: usize = 6;
+pub const STARTING_DENDRITE_COUNT: usize = TOTAL_NEURONS / 5;
 pub const DENDRITE_STRENGTHEN_FACTOR: f32 = 0.1;
 pub const DENDRITE_GEN_STRENGTH: f32 = 1.0;
 pub const DENDRITE_MAX_STRENGTH: f32 = 5.0;

@@ -21,12 +21,17 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut brain = Brain::new(true);
     let controller = brain.get_controller();
-    brain.start();
 
     let mut game = Game::new();
 
     loop {
         let dt = get_frame_time().min(0.05);
+
+        // Tick the brain exactly once per rendered frame so spikes stay in sync with the framerate.
+        // Inputs are the ones the game computed last frame; outputs are consumed by game.update below.
+        let spikes = brain.run_one_frame(controller.get_inputs(), controller.step_dopamine());
+        controller.set_outputs(spikes.map(|b| if b { 1.0 } else { 0.0 }));
+
         game.update(dt, &controller);
         game.draw(&controller);
         next_frame().await;

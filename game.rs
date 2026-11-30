@@ -1,12 +1,19 @@
 use crate::brain::BrainControl;
 use crate::constants::{
-    AGENT_RADIUS, ARENA_HEIGHT, ARENA_WIDTH, ENEMY_COUNT, ENEMY_RADIUS, FEELER_COUNT, FEELER_LENGTH, FOOD_COUNT, FOOD_DOPAMINE_BONUS, FOOD_RADIUS, HUNGER_DOPAMINE_DRAIN_PER_SEC, HUNGER_INPUT_MAX_SECS, INPUT_NEURONS, OUTPUT_NEURONS, OUTPUT_SENSITIVITY, SMELL_RANGE, VISION_FOV_RAD, VISION_RANGE, VISION_RAYS,
+    AGENT_RADIUS, ARENA_HEIGHT, ARENA_WIDTH, ENEMY_COUNT, ENEMY_RADIUS, FEELER_COUNT, FEELER_LENGTH, FOOD_COUNT, FOOD_DOPAMINE_BONUS, FOOD_RADIUS, HUNGER_DOPAMINE_DRAIN_PER_SEC, HUNGER_INPUT_MAX_SECS, INPUT_NEURONS, SMELL_RANGE, VISION_FOV_RAD, VISION_RANGE, VISION_RAYS,
 };
 use ::rand::{Rng, RngExt};
 use macroquad::prelude::*;
 
-const MOVE_SPEED: f32 = 2500.0;
-const TURN_SPEED: f32 = 15.0;
+// Motion model: brain outputs are spikes that push the agent (acceleration), and drag
+// bleeds speed off over time, so spiky outputs integrate into smooth motion with inertia.
+// Terminal speed at 100% output duty = ACCEL / DRAG (clamped to MAX).
+const MOVE_ACCEL: f32 = 1200.0; // px/s^2 at output 1.0
+const MOVE_DRAG: f32 = 3.0; // 1/s, higher = less inertia
+const MAX_SPEED: f32 = 300.0; // px/s
+const TURN_ACCEL: f32 = 40.0; // rad/s^2 at output 1.0
+const TURN_DRAG: f32 = 4.0; // 1/s
+const MAX_TURN_RATE: f32 = 5.0; // rad/s
 const FEELER_ANGLES: [f32; FEELER_COUNT] = [-1.1, -0.4, 0.4, 1.1];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,6 +45,10 @@ pub struct Agent {
     pub angle: f32,
     pub health: f32,
     pub hurt_cooldown: f32,
+    /// Forward speed along the heading (px/s, negative = reversing).
+    pub speed: f32,
+    /// Rotation rate (rad/s).
+    pub turn_rate: f32,
     /// Seconds since the agent last ate.
     pub hunger: f32,
 }
@@ -62,8 +73,6 @@ pub struct Game {
     pub food_eaten: u32,
     pub hits_taken: u32,
     pub deaths: u32,
-    pub manual_mode: bool,
-    pub last_bits: [bool; OUTPUT_NEURONS],
     ray_visuals: Vec<RayVisual>,
     feeler_visuals: Vec<FeelerVisual>,
 }
@@ -77,6 +86,8 @@ impl Game {
             angle: 0.0,
             health: 100.0,
             hurt_cooldown: 0.0,
+            speed: 0.0,
+            turn_rate: 0.0,
             hunger: 0.0,
         };
 
@@ -96,8 +107,6 @@ impl Game {
             food_eaten: 0,
             hits_taken: 0,
             deaths: 0,
-            manual_mode: false,
-            last_bits: [false; OUTPUT_NEURONS],
             ray_visuals: Vec::with_capacity(VISION_RAYS),
             feeler_visuals: Vec::with_capacity(FEELER_COUNT),
         }
@@ -133,10 +142,6 @@ impl Game {
     }
 
     pub fn update(&mut self, dt: f32, brain: &BrainControl) {
-        if is_key_pressed(KeyCode::M) {
-            self.manual_mode = !self.manual_mode;
-        }
-
         if self.agent.hurt_cooldown > 0.0 {
             self.agent.hurt_cooldown = (self.agent.hurt_cooldown - dt).max(0.0);
         }
@@ -147,25 +152,28 @@ impl Game {
 
         // 2. Read 4-bit movement outputs: [forward, backward, turn_left, turn_right]
 		let output = brain.get_outputs();
-		// let bits = [raw[0] > OUTPUT_SENSITIVITY, raw[1] > OUTPUT_SENSITIVITY, raw[2] > OUTPUT_SENSITIVITY, raw[3] > OUTPUT_SENSITIVITY]
-        // self.last_bits = bits;
-
         // 3. Move circle agent
-		self.agent.angle += TURN_SPEED * dt * (output[3] - output[2]);
+        // Outputs apply force; drag decays velocity (frame-rate independent)
+        self.agent.turn_rate += TURN_ACCEL * (output[3] - output[2]) * dt;
+        self.agent.turn_rate *= (-TURN_DRAG * dt).exp();
+        self.agent.turn_rate = self.agent.turn_rate.clamp(-MAX_TURN_RATE, MAX_TURN_RATE);
+        self.agent.angle += self.agent.turn_rate * dt;
 
-        // let move_dir = (if bits[0] { 1.0 } else { 0.0 }) - (if bits[1] { 1.0 } else { 0.0 });
-		let move_dir = output[0] - output[1];
-        self.agent.x += self.agent.angle.cos() * move_dir * MOVE_SPEED * dt;
-        self.agent.y += self.agent.angle.sin() * move_dir * MOVE_SPEED * dt;
+        self.agent.speed += MOVE_ACCEL * (output[0] - output[1]) * dt;
+        self.agent.speed *= (-MOVE_DRAG * dt).exp();
+        self.agent.speed = self.agent.speed.clamp(-MAX_SPEED, MAX_SPEED);
 
-        self.agent.x = self
-            .agent
-            .x
-            .clamp(AGENT_RADIUS, ARENA_WIDTH - AGENT_RADIUS);
-        self.agent.y = self
-            .agent
-            .y
-            .clamp(AGENT_RADIUS, ARENA_HEIGHT - AGENT_RADIUS);
+        self.agent.x += self.agent.angle.cos() * self.agent.speed * dt;
+        self.agent.y += self.agent.angle.sin() * self.agent.speed * dt;
+
+        // Walls: clamp position and kill speed when pressed against one
+        let cx = self.agent.x.clamp(AGENT_RADIUS, ARENA_WIDTH - AGENT_RADIUS);
+        let cy = self.agent.y.clamp(AGENT_RADIUS, ARENA_HEIGHT - AGENT_RADIUS);
+        if cx != self.agent.x || cy != self.agent.y {
+            self.agent.speed = 0.0;
+        }
+        self.agent.x = cx;
+        self.agent.y = cy;
 
         // 4. Move enemies and bounce off arena walls
         for enemy in &mut self.enemies {
@@ -433,22 +441,13 @@ impl Game {
 
         // HUD
         let dope = brain.dopamine_get();
-        let mode_label = if self.manual_mode { "MANUAL (M)" } else { "NEURAL NET (M)" };
         let hud = format!(
-            "Mode: {}  |  Score: {}  |  Health: {:.0}  |  Food: {}  Hits: {}  Deaths: {}  |  Hunger: {:.1}s",
-            mode_label, self.score, self.agent.health, self.food_eaten, self.hits_taken, self.deaths, self.agent.hunger
+            "Score: {}  |  Health: {:.0}  |  Food: {}  Hits: {}  Deaths: {}  |  Hunger: {:.1}s",
+            self.score, self.agent.health, self.food_eaten, self.hits_taken, self.deaths, self.agent.hunger
         );
         draw_text(&hud, 14.0, 24.0, 20.0, WHITE);
 
-        let bits_hud = format!(
-            "Dopamine: {:+.3}  |  4-Bit Output -> FWD:{}  BACK:{}  LEFT:{}  RIGHT:{}",
-            dope,
-            self.last_bits[0] as u8,
-            self.last_bits[1] as u8,
-            self.last_bits[2] as u8,
-            self.last_bits[3] as u8,
-        );
-        draw_text(&bits_hud, 14.0, 48.0, 18.0, LIGHTGRAY);
+        draw_text(&format!("Dopamine: {:+.3}", dope), 14.0, 48.0, 18.0, LIGHTGRAY);
 
         // Input / output visualizer (numeric)
         let inputs = brain.get_inputs();

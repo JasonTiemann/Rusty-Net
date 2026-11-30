@@ -4,7 +4,7 @@ mod neuron;
 
 use crate::brain::neuron::Neuron;
 use crate::constants::{
-    INPUT_NEURONS, OUTPUT_NEURONS, OUTPUT_SAMPLE, STARTING_DENDRITE_COUNT, TOTAL_NEURONS,
+    INPUT_NEURONS, OUTPUT_NEURONS, STARTING_DENDRITE_COUNT, TOTAL_NEURONS,
 };
 use dopamine::Dopamine;
 use rand::seq::IteratorRandom;
@@ -63,6 +63,7 @@ pub struct Brain {
     control: BrainControl,
     is_running: Arc<AtomicBool>,
     handle: Option<JoinHandle<[Neuron; TOTAL_NEURONS]>>,
+    last_frame: Option<[bool; TOTAL_NEURONS]>,
 }
 
 impl Brain {
@@ -91,10 +92,35 @@ impl Brain {
                 outputs: Arc::new(Mutex::new([0.0; OUTPUT_NEURONS])),
                 dopamine: Dopamine::new(),
             },
+            last_frame: None,
         }
     }
 
-    pub fn start(&mut self) {
+	fn step(neurons: &mut [Neuron; TOTAL_NEURONS], last_run: [bool; TOTAL_NEURONS], inputs: [f32; INPUT_NEURONS], dopamine: f32) -> [bool; TOTAL_NEURONS] {
+		neurons
+			.each_mut()
+			.map(|n| n.activate(inputs, &last_run, dopamine))
+	}
+
+	/// Advances the brain exactly one tick (synchronously) and returns the output spikes.
+	/// Do not mix with `start_async`.
+	pub fn run_one_frame(&mut self, inputs: [f32; INPUT_NEURONS], dopamine: f32) -> [bool; OUTPUT_NEURONS] {
+		let Some(neurons) = self.neurons.as_mut() else {
+            return [false; OUTPUT_NEURONS];
+        };
+
+		let last_run = self.last_frame.unwrap_or([false; TOTAL_NEURONS]);
+
+		let current_run = Self::step(neurons, last_run, inputs, dopamine);
+		self.last_frame = Some(current_run);
+
+		current_run
+			.last_chunk::<OUTPUT_NEURONS>()
+			.copied()
+			.unwrap_or([false; OUTPUT_NEURONS])
+	}
+
+    pub fn start_async(&mut self) {
         let Some(mut neurons) = self.neurons.take() else {
             return;
         };
@@ -105,29 +131,12 @@ impl Brain {
         let local_control = self.control.clone();
 
         self.handle = Some(thread::spawn(move || {
-            // let mut output_history = [[false; OUTPUT_NEURONS]; OUTPUT_SAMPLE];
             let mut last_run = [false; TOTAL_NEURONS];
 
             while running.load(Ordering::Acquire) {
                 let input_snapshot = local_control.get_inputs();
                 let dope = local_control.step_dopamine();
-                let current_run = neurons
-                    .each_mut()
-                    .map(|n| n.activate(input_snapshot, &last_run, dope));
-
-                // if let Some(&output) = current_run.last_chunk::<OUTPUT_NEURONS>() {
-				// 	output_history.rotate_right(1);
-                //     output_history[0] = output;
-                // }
-
-                // let mut numeric_output = [0.0; OUTPUT_NEURONS];
-                // for output in output_history {
-                //     for i in 0..OUTPUT_NEURONS {
-                //         if output[i] {
-                //             numeric_output[i] += 1.0 / (OUTPUT_NEURONS * OUTPUT_SAMPLE) as f32;
-                //         }
-                //     }
-                // }
+                let current_run = Self::step(&mut neurons, last_run, input_snapshot, dope);
 
 				if let Some(&output) = current_run.last_chunk::<OUTPUT_NEURONS>() {
 					local_control.set_outputs(output.map(|b| if b {1.0} else {0.0}));
