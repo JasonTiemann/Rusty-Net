@@ -1,10 +1,8 @@
 use crate::brain::BrainControl;
 use crate::constants::{
-    AGENT_RADIUS, ARENA_HEIGHT, ARENA_WIDTH, ENEMY_COUNT, ENEMY_RADIUS, FEELER_COUNT,
-    FEELER_LENGTH, FOOD_COUNT, FOOD_RADIUS, INPUT_NEURONS, OUTPUT_NEURONS, VISION_FOV_RAD,
-    VISION_RANGE, VISION_RAYS,
+    AGENT_RADIUS, ARENA_HEIGHT, ARENA_WIDTH, ENEMY_COUNT, ENEMY_RADIUS, FEELER_COUNT, FEELER_LENGTH, FOOD_COUNT, FOOD_DOPAMINE_BONUS, FOOD_RADIUS, HUNGER_DOPAMINE_DRAIN_PER_SEC, HUNGER_INPUT_MAX_SECS, INPUT_NEURONS, OUTPUT_NEURONS, SMELL_RANGE, VISION_FOV_RAD, VISION_RANGE, VISION_RAYS,
 };
-use ::rand::Rng;
+use ::rand::{Rng, RngExt};
 use macroquad::prelude::*;
 
 const MOVE_SPEED: f32 = 175.0;
@@ -40,6 +38,8 @@ pub struct Agent {
     pub angle: f32,
     pub health: f32,
     pub hurt_cooldown: f32,
+    /// Seconds since the agent last ate.
+    pub hunger: f32,
 }
 
 pub struct Food {
@@ -77,6 +77,7 @@ impl Game {
             angle: 0.0,
             health: 100.0,
             hurt_cooldown: 0.0,
+            hunger: 0.0,
         };
 
         let foods = (0..FOOD_COUNT)
@@ -202,11 +203,16 @@ impl Game {
         }
 
         // 5. Handle touching food (eat -> positive dopamine) and enemies (harm -> negative dopamine)
+        // Hunger grows every second without food and drains dopamine
+        self.agent.hunger += dt;
+        brain.dopamine_add(-HUNGER_DOPAMINE_DRAIN_PER_SEC * dt * self.agent.hunger);
+
         let mut rng = ::rand::rng();
         for food in &mut self.foods {
             let dist = ((food.x - self.agent.x).powi(2) + (food.y - self.agent.y).powi(2)).sqrt();
             if dist <= AGENT_RADIUS + FOOD_RADIUS {
-                brain.dopamine_up();
+                brain.dopamine_add(FOOD_DOPAMINE_BONUS);
+                self.agent.hunger = 0.0;
                 self.agent.health = (self.agent.health + 15.0).min(100.0);
                 self.score += 10;
                 self.food_eaten += 1;
@@ -364,6 +370,22 @@ impl Game {
             });
         }
 
+        // Hunger input (0 = just ate, 1 = starving)
+        let extra_base = VISION_RAYS * 2 + FEELER_COUNT * 3;
+        inputs[extra_base] = (self.agent.hunger / HUNGER_INPUT_MAX_SECS).clamp(0.0, 1.0);
+
+        // Smell: strongest nearby food / enemy within SMELL_RANGE (1 = on top, 0 = nothing)
+        let smell = |positions: &mut dyn Iterator<Item = (f32, f32)>| -> f32 {
+            positions
+                .map(|(x, y)| {
+                    let d = ((x - self.agent.x).powi(2) + (y - self.agent.y).powi(2)).sqrt();
+                    if d < SMELL_RANGE { 1.0 - d / SMELL_RANGE } else { 0.0 }
+                })
+                .fold(0.0_f32, f32::max)
+        };
+        inputs[extra_base + 1] = smell(&mut self.foods.iter().map(|f| (f.x, f.y)));
+        inputs[extra_base + 2] = smell(&mut self.enemies.iter().map(|e| (e.x, e.y)));
+
         inputs
     }
 
@@ -426,19 +448,53 @@ impl Game {
         let dope = brain.dopamine_get();
         let mode_label = if self.manual_mode { "MANUAL (M)" } else { "NEURAL NET (M)" };
         let hud = format!(
-            "Mode: {}  |  Score: {}  |  Health: {:.0}  |  Food: {}  Hits: {}  Deaths: {}  |  Dopamine: {:+.3}",
-            mode_label, self.score, self.agent.health, self.food_eaten, self.hits_taken, self.deaths, dope
+            "Mode: {}  |  Score: {}  |  Health: {:.0}  |  Food: {}  Hits: {}  Deaths: {}  |  Hunger: {:.1}s",
+            mode_label, self.score, self.agent.health, self.food_eaten, self.hits_taken, self.deaths, self.agent.hunger
         );
         draw_text(&hud, 14.0, 24.0, 20.0, WHITE);
 
         let bits_hud = format!(
-            "4-Bit Output -> FWD:{}  BACK:{}  LEFT:{}  RIGHT:{}",
+            "Dopamine: {:+.3}  |  4-Bit Output -> FWD:{}  BACK:{}  LEFT:{}  RIGHT:{}",
+            dope,
             self.last_bits[0] as u8,
             self.last_bits[1] as u8,
             self.last_bits[2] as u8,
             self.last_bits[3] as u8,
         );
         draw_text(&bits_hud, 14.0, 48.0, 18.0, LIGHTGRAY);
+
+        // Input / output visualizer (numeric)
+        let inputs = brain.get_inputs();
+        let outputs = brain.get_outputs();
+
+        let rays_hud = inputs[..VISION_RAYS * 2]
+            .chunks(2)
+            .enumerate()
+            .map(|(i, c)| format!("R{}[F{:.2} E{:.2}]", i, c[0], c[1]))
+            .collect::<Vec<_>>()
+            .join(" ");
+        draw_text(&format!("Vision  {}", rays_hud), 14.0, 72.0, 16.0, Color::from_rgba(150, 230, 170, 255));
+
+        let feelers_end = VISION_RAYS * 2 + FEELER_COUNT * 3;
+        let feelers_hud = inputs[VISION_RAYS * 2..feelers_end]
+            .chunks(3)
+            .enumerate()
+            .map(|(i, c)| format!("T{}[F{:.2} E{:.2} W{:.2}]", i, c[0], c[1], c[2]))
+            .collect::<Vec<_>>()
+            .join(" ");
+        draw_text(&format!("Feelers {}", feelers_hud), 14.0, 92.0, 16.0, Color::from_rgba(240, 220, 130, 255));
+
+        let out_hud = format!(
+            "Outputs FWD:{:.2}  BACK:{:.2}  LEFT:{:.2}  RIGHT:{:.2}",
+            outputs[0], outputs[1], outputs[2], outputs[3]
+        );
+        draw_text(&out_hud, 14.0, 132.0, 16.0, Color::from_rgba(130, 200, 255, 255));
+
+        let body_hud = format!(
+            "Body    Hunger:{:.2}  SmellFood:{:.2}  SmellEnemy:{:.2}",
+            inputs[feelers_end], inputs[feelers_end + 1], inputs[feelers_end + 2]
+        );
+        draw_text(&body_hud, 14.0, 112.0, 16.0, Color::from_rgba(255, 170, 200, 255));
     }
 }
 

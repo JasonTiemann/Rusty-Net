@@ -42,6 +42,12 @@ impl Dopamine {
         *self.value.lock().unwrap() = DOPAMINE_MULTI;
     }
 
+    /// Adds `delta` to the current value, clamped to +/- DOPAMINE_MULTI.
+    pub fn add(&self, delta: f32) {
+        let mut v = self.value.lock().unwrap();
+        *v = (*v + delta).clamp(-DOPAMINE_MULTI, DOPAMINE_MULTI);
+    }
+
     pub fn down(&self){
         *self.value.lock().unwrap() = -1.0 * DOPAMINE_MULTI
     }

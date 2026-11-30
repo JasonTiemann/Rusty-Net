@@ -47,6 +47,9 @@ impl BrainControl {
     pub fn dopamine_down(&self) {
         self.dopamine.down();
     }
+    pub fn dopamine_add(&self, delta: f32) {
+        self.dopamine.add(delta);
+    }
     pub fn dopamine_get(&self) -> f32 {
         self.dopamine.get()
     }
@@ -113,6 +116,7 @@ impl Brain {
                     .map(|n| n.activate(input_snapshot, &last_run, dope));
 
                 if let Some(&output) = current_run.last_chunk::<OUTPUT_NEURONS>() {
+					output_history.rotate_right(1);
                     output_history[0] = output;
                 }
 
