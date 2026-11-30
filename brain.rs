@@ -8,6 +8,7 @@ use crate::constants::{
 };
 use dopamine::Dopamine;
 use rand::seq::IteratorRandom;
+use rand::RngExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -114,10 +115,27 @@ impl Brain {
 		let current_run = Self::step(neurons, last_run, inputs, dopamine);
 		self.last_frame = Some(current_run);
 
-		current_run
+		let output = current_run
 			.last_chunk::<OUTPUT_NEURONS>()
 			.copied()
-			.unwrap_or([false; OUTPUT_NEURONS])
+			.unwrap_or([false; OUTPUT_NEURONS]);
+
+		Self::resolve_opposing_outputs(output)
+	}
+
+	/// Outputs come in opposing pairs (forward/back, left/right). If both of a pair fire on the
+	/// same tick they'd cancel to zero motion, so one is picked at random instead. That keeps the
+	/// agent exploring (motor babbling) until the net learns to prefer one side.
+	fn resolve_opposing_outputs(mut output: [bool; OUTPUT_NEURONS]) -> [bool; OUTPUT_NEURONS] {
+		let mut rng = rand::rng();
+		for pair in output.chunks_exact_mut(2) {
+			if pair[0] && pair[1] {
+				let first_wins = rng.random_bool(0.5);
+				pair[0] = first_wins;
+				pair[1] = !first_wins;
+			}
+		}
+		output
 	}
 
     pub fn start_async(&mut self) {
@@ -164,5 +182,24 @@ impl Brain {
 impl Drop for Brain {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opposing_outputs_never_cancel() {
+        for _ in 0..200 {
+            let out = Brain::resolve_opposing_outputs([true, true, true, true]);
+            assert_ne!(out[0], out[1], "forward/back should not both fire or both be off");
+            assert_ne!(out[2], out[3], "left/right should not both fire or both be off");
+        }
+        // Single-side outputs are left alone
+        assert_eq!(
+            Brain::resolve_opposing_outputs([true, false, false, true]),
+            [true, false, false, true]
+        );
     }
 }

@@ -1,6 +1,6 @@
 use crate::constants::{
     DENDRITE_CORRELATION_DECAY, DENDRITE_GEN_STRENGTH, DENDRITE_MAX_STRENGTH,
-    DENDRITE_STRENGTHEN_FACTOR, TOTAL_NEURONS,
+    DENDRITE_STRENGTHEN_FACTOR, DOPAMINE_LEARNING_RATE, TOTAL_NEURONS,
 };
 
 pub struct Dendrite {
@@ -26,9 +26,14 @@ impl Dendrite {
         }
     }
 
-    pub fn dopamine_adjust(&mut self, dopamine: f32) {
+    /// Dopamine only changes dendrites that actually carried a signal this tick
+    /// (their target neuron was firing), so unrelated dendrites aren't rewarded or punished.
+    pub fn dopamine_adjust(&mut self, dopamine: f32, last_fire: &[bool; TOTAL_NEURONS]) {
+        if !last_fire[self.target] {
+            return;
+        }
         if let Some(correlation) = self.correlation {
-            self.strength += dopamine * correlation * DENDRITE_STRENGTHEN_FACTOR;
+            self.strength += dopamine * correlation * DOPAMINE_LEARNING_RATE;
             self.strength = self.strength.clamp(-DENDRITE_MAX_STRENGTH, DENDRITE_MAX_STRENGTH);
         }
     }

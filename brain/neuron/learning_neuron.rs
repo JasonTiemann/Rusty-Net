@@ -69,7 +69,7 @@ impl LearningNeuron{
 
 		if dopamine > DOPAMINE_THRESHOLD || dopamine < -DOPAMINE_THRESHOLD {
 			for dendrite in &mut self.dendrites{
-				dendrite.dopamine_adjust(dopamine);
+				dendrite.dopamine_adjust(dopamine, prior_activations);
 			}
 			
 			self.reorg_dendrites();
@@ -100,6 +100,7 @@ impl LearningNeuron{
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::constants::DENDRITE_GEN_STRENGTH;
 
     /// Builds a neuron with dendrites to targets 1 and 2, each with a strong
     /// correlation (above the accept threshold so they stay in `dendrites`).
@@ -107,9 +108,35 @@ mod tests {
         let mut neuron = LearningNeuron::new(&vec![1, 2]);
         assert_eq!(neuron.dendrites.len(), 2);
         for d in &mut neuron.dendrites {
-            d.correlation = Some(0.6);
+            d.correlation = Some(0.9);
         }
         neuron
+    }
+
+    /// Targets 1 and 2 (the neuron's dendrite targets) fired last tick.
+    fn active_targets() -> [bool; TOTAL_NEURONS] {
+        let mut a = [false; TOTAL_NEURONS];
+        a[1] = true;
+        a[2] = true;
+        a
+    }
+
+    #[test]
+    fn dopamine_only_updates_dendrites_whose_target_fired() {
+        let mut neuron = neuron_with_correlated_dendrites();
+        let mut prior = [false; TOTAL_NEURONS];
+        prior[1] = true; // only target 1 fired
+
+        neuron.activate(&prior, DOPAMINE_THRESHOLD + 1.0);
+
+        assert_eq!(neuron.dendrites.len(), 2);
+        for d in &neuron.dendrites {
+            if d.target == 1 {
+                assert!(d.strength > DENDRITE_GEN_STRENGTH);
+            } else {
+                assert_eq!(d.strength, DENDRITE_GEN_STRENGTH);
+            }
+        }
     }
 
     #[test]
@@ -117,7 +144,7 @@ mod tests {
         let mut neuron = neuron_with_correlated_dendrites();
         let before: Vec<f32> = neuron.dendrites.iter().map(|d| d.strength).collect();
 
-        neuron.activate(&[false; TOTAL_NEURONS], DOPAMINE_THRESHOLD + 1.0);
+        neuron.activate(&active_targets(), DOPAMINE_THRESHOLD + 1.0);
 
         assert_eq!(neuron.dendrites.len(), before.len());
         for (d, old) in neuron.dendrites.iter().zip(before) {
@@ -130,7 +157,7 @@ mod tests {
         let mut neuron = neuron_with_correlated_dendrites();
         let before: Vec<f32> = neuron.dendrites.iter().map(|d| d.strength).collect();
 
-        neuron.activate(&[false; TOTAL_NEURONS], -(DOPAMINE_THRESHOLD + 1.0));
+        neuron.activate(&active_targets(), -(DOPAMINE_THRESHOLD + 1.0));
 
         assert_eq!(neuron.dendrites.len(), before.len());
         for (d, old) in neuron.dendrites.iter().zip(before) {
@@ -143,7 +170,7 @@ mod tests {
         let mut neuron = neuron_with_correlated_dendrites();
         let before: Vec<f32> = neuron.dendrites.iter().map(|d| d.strength).collect();
 
-        neuron.activate(&[false; TOTAL_NEURONS], DOPAMINE_THRESHOLD * 0.5);
+        neuron.activate(&active_targets(), DOPAMINE_THRESHOLD * 0.5);
 
         assert_eq!(neuron.dendrites.len(), before.len());
         for (d, old) in neuron.dendrites.iter().zip(before) {
