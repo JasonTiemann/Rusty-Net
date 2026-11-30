@@ -9,8 +9,9 @@ rustflags = ["-C", "link-self-contained=yes"]
 [dependencies]
 atomic_float = "1.1.0"
 crossterm = "0.28"
-rand = "0.10.4"
+rand = "0.10"
+macroquad = "0.4"
 
 [[bin]]
 name = "rusty-net"
-path = "main.rs"
+path = "game_main.rs"
