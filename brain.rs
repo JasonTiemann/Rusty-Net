@@ -12,6 +12,7 @@ use rand::RngExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 pub struct BrainControl {
@@ -138,7 +139,17 @@ impl Brain {
 		output
 	}
 
+    /// Runs the brain on a background thread as fast as possible.
     pub fn start_async(&mut self) {
+        self.spawn_loop(None);
+    }
+
+    /// Runs the brain on a background thread at a fixed tick rate (ticks per second).
+    pub fn start_async_paced(&mut self, tick_hz: f32) {
+        self.spawn_loop(Some(Duration::from_secs_f32(1.0 / tick_hz.max(0.001))));
+    }
+
+    fn spawn_loop(&mut self, tick: Option<Duration>) {
         let Some(mut neurons) = self.neurons.take() else {
             return;
         };
@@ -151,7 +162,19 @@ impl Brain {
         self.handle = Some(thread::spawn(move || {
             let mut last_run = [false; TOTAL_NEURONS];
 
+            let mut next_tick = Instant::now();
+
             while running.load(Ordering::Acquire) {
+                if let Some(period) = tick {
+                    // Sleep until the next tick boundary; if we fell behind, resync instead of bursting.
+                    next_tick += period;
+                    let now = Instant::now();
+                    if next_tick > now {
+                        thread::sleep(next_tick - now);
+                    } else {
+                        next_tick = now;
+                    }
+                }
                 let input_snapshot = local_control.get_inputs();
                 let dope = local_control.step_dopamine();
                 let current_run = Self::step(&mut neurons, last_run, input_snapshot, dope);
@@ -192,14 +215,14 @@ mod tests {
     #[test]
     fn opposing_outputs_never_cancel() {
         for _ in 0..200 {
-            let out = Brain::resolve_opposing_outputs([true, true, true, true]);
-            assert_ne!(out[0], out[1], "forward/back should not both fire or both be off");
-            assert_ne!(out[2], out[3], "left/right should not both fire or both be off");
+            let out = Brain::resolve_opposing_outputs([true; OUTPUT_NEURONS]);
+            for pair in out.chunks_exact(2) {
+                assert_ne!(pair[0], pair[1], "opposing outputs should not both fire or both be off");
+            }
         }
         // Single-side outputs are left alone
-        assert_eq!(
-            Brain::resolve_opposing_outputs([true, false, false, true]),
-            [true, false, false, true]
-        );
+        // Pattern [true, false, false, true, ...]: exactly one side of every pair is set.
+        let single: [bool; OUTPUT_NEURONS] = std::array::from_fn(|i| i % 4 == 0 || i % 4 == 3);
+        assert_eq!(Brain::resolve_opposing_outputs(single), single);
     }
 }

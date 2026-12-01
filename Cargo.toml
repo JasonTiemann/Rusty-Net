@@ -11,7 +11,14 @@ atomic_float = "1.1.0"
 crossterm = "0.28"
 rand = "0.10"
 macroquad = "0.4"
+cpal = "0.15"
+ringbuf = "0.4"
+realfft = "3"
 
 [[bin]]
 name = "rusty-net"
 path = "game_main.rs"
+
+[[bin]]
+name = "audio-net"
+path = "audio_main.rs"
