@@ -1,4 +1,5 @@
 mod brain;
+#[path = "constants/game_constants.rs"]
 mod constants;
 mod game;
 

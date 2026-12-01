@@ -4,11 +4,10 @@ mod neuron;
 
 use crate::brain::neuron::Neuron;
 use crate::constants::{
-    INPUT_NEURONS, OUTPUT_NEURONS, STARTING_DENDRITE_COUNT, TOTAL_NEURONS,
+    INPUT_NEURONS, OUTPUT_NEURONS, TOTAL_NEURONS, STARTING_DENDRITE_COUNT
 };
 use dopamine::Dopamine;
 use rand::seq::IteratorRandom;
-use rand::RngExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -75,7 +74,7 @@ impl Brain {
             if i < INPUT_NEURONS {
                 Neuron::new_input(i)
             } else {
-                let targets = (0..i).sample(&mut rng, STARTING_DENDRITE_COUNT);
+                let targets = (0..TOTAL_NEURONS).sample(&mut rng, STARTING_DENDRITE_COUNT);
 
                 if is_learning {
                     Neuron::new_learning(&targets)
@@ -116,27 +115,10 @@ impl Brain {
 		let current_run = Self::step(neurons, last_run, inputs, dopamine);
 		self.last_frame = Some(current_run);
 
-		let output = current_run
+		current_run
 			.last_chunk::<OUTPUT_NEURONS>()
 			.copied()
-			.unwrap_or([false; OUTPUT_NEURONS]);
-
-		Self::resolve_opposing_outputs(output)
-	}
-
-	/// Outputs come in opposing pairs (forward/back, left/right). If both of a pair fire on the
-	/// same tick they'd cancel to zero motion, so one is picked at random instead. That keeps the
-	/// agent exploring (motor babbling) until the net learns to prefer one side.
-	fn resolve_opposing_outputs(mut output: [bool; OUTPUT_NEURONS]) -> [bool; OUTPUT_NEURONS] {
-		let mut rng = rand::rng();
-		for pair in output.chunks_exact_mut(2) {
-			if pair[0] && pair[1] {
-				let first_wins = rng.random_bool(0.5);
-				pair[0] = first_wins;
-				pair[1] = !first_wins;
-			}
-		}
-		output
+			.unwrap_or([false; OUTPUT_NEURONS])
 	}
 
     /// Runs the brain on a background thread as fast as possible.
@@ -205,24 +187,5 @@ impl Brain {
 impl Drop for Brain {
     fn drop(&mut self) {
         self.stop();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn opposing_outputs_never_cancel() {
-        for _ in 0..200 {
-            let out = Brain::resolve_opposing_outputs([true; OUTPUT_NEURONS]);
-            for pair in out.chunks_exact(2) {
-                assert_ne!(pair[0], pair[1], "opposing outputs should not both fire or both be off");
-            }
-        }
-        // Single-side outputs are left alone
-        // Pattern [true, false, false, true, ...]: exactly one side of every pair is set.
-        let single: [bool; OUTPUT_NEURONS] = std::array::from_fn(|i| i % 4 == 0 || i % 4 == 3);
-        assert_eq!(Brain::resolve_opposing_outputs(single), single);
     }
 }

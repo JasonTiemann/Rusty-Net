@@ -1,9 +1,9 @@
-use crate::brain::neuron::Dendrite;
+use crate::brain::neuron::{Dendrite};
 use crate::constants::{BASELINE_REGRESSION_SPEED, TOTAL_NEURONS, TRIGGER_THRESHOLD};
 
 pub struct BaseNeuron{
     pub dendrites: Vec<Dendrite>,
-    pub value: f32
+    pub value: f32,
 }
 
 
@@ -34,5 +34,20 @@ impl BaseNeuron{
 
         active
     }
+
+	pub fn mutate(&mut self){
+		for dendrite in &mut self.dendrites{
+			dendrite.mutate();
+		}
+	}
+
+	pub fn mate(n1: &BaseNeuron, n2: &BaseNeuron) -> BaseNeuron{
+		let mut dendrites = n1.dendrites.clone();
+		dendrites.extend(n2.dendrites.clone());
+		BaseNeuron{
+			dendrites,
+			value: 0.0,
+		}
+	}
 }
 

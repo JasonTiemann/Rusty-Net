@@ -2,6 +2,11 @@
 // so the shared `brain` module picks up these values instead of the game's.
 #![allow(dead_code)]
 
+#[path = "shared_constants.rs"]
+mod shared_constants;
+pub use shared_constants::*;
+
+
 // ---- Audio ----
 /// Number of frequency bands (input neurons) and oscillators (output neurons).
 pub const AUDIO_BANDS: usize = 32;
@@ -47,3 +52,5 @@ pub const DOPAMINE_REGRESS_RATE: f32 = 0.001;
 pub const DOPAMINE_THRESHOLD: f32 = 1.0;
 
 pub const NEURON_HISTORY_LENGTH: usize = 50;
+
+pub const THRESHOLD_MUTATION_RANGE: f32 = 0.1;

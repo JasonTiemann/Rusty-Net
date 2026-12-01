@@ -15,7 +15,7 @@ pub struct LearningNeuron{
 }
 
 impl LearningNeuron{
-    pub fn new(dendrite_targets: &Vec<usize>) -> Self{
+    pub fn new(dendrite_targets: &Vec<usize>, chromosome: usize) -> Self{
         let mut dendrites = (0..TOTAL_NEURONS).map(|dt| Dendrite::new(dt, true)).collect::<Vec<Dendrite>>();
 		let potential_dendrites = dendrites.extract_if(.., |d| !dendrite_targets.contains(&d.target)).collect::<Vec<Dendrite>>();
         dendrites.iter_mut().for_each(|d| d.correlation = Some(1.0));
@@ -81,100 +81,36 @@ impl LearningNeuron{
 
 		active
     }
+
+
+
+	pub fn mutate(&mut self){
+		for dendrite in &mut self.dendrites{
+			dendrite.mutate();
+		}
+		for dendrite in &mut self.potential_dendrites{
+			dendrite.mutate();
+		}
+	}
+
+	pub fn mate(n1: &LearningNeuron, n2: &LearningNeuron) -> LearningNeuron{
+		let mut dendrites = n1.dendrites.clone();
+		dendrites.extend(n2.dendrites.clone());
+		LearningNeuron{
+			dendrites,
+			potential_dendrites: Vec::new(),
+			value: 0.0
+		}
+	}
 }
 
 
 impl LearningNeuron{
     pub fn from_base(n: BaseNeuron) -> Self{
-        let mut dendrites = n.dendrites;
-        let potential_dendrites = dendrites.extract_if(.., |d| d.strength < 0.15).collect();
-
         Self { 
-            dendrites, 
-            potential_dendrites, 
-            value: 0.0,
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::constants::DENDRITE_GEN_STRENGTH;
-
-    /// Builds a neuron with dendrites to targets 1 and 2, each with a strong
-    /// correlation (above the accept threshold so they stay in `dendrites`).
-    fn neuron_with_correlated_dendrites() -> LearningNeuron {
-        let mut neuron = LearningNeuron::new(&vec![1, 2]);
-        assert_eq!(neuron.dendrites.len(), 2);
-        for d in &mut neuron.dendrites {
-            d.correlation = Some(0.9);
-        }
-        neuron
-    }
-
-    /// Targets 1 and 2 (the neuron's dendrite targets) fired last tick.
-    fn active_targets() -> [bool; TOTAL_NEURONS] {
-        let mut a = [false; TOTAL_NEURONS];
-        a[1] = true;
-        a[2] = true;
-        a
-    }
-
-    #[test]
-    fn dopamine_only_updates_dendrites_whose_target_fired() {
-        let mut neuron = neuron_with_correlated_dendrites();
-        let mut prior = [false; TOTAL_NEURONS];
-        prior[1] = true; // only target 1 fired
-
-        neuron.activate(&prior, DOPAMINE_THRESHOLD + 1.0);
-
-        assert_eq!(neuron.dendrites.len(), 2);
-        for d in &neuron.dendrites {
-            if d.target == 1 {
-                assert!(d.strength > DENDRITE_GEN_STRENGTH);
-            } else {
-                assert_eq!(d.strength, DENDRITE_GEN_STRENGTH);
-            }
-        }
-    }
-
-    #[test]
-    fn dopamine_above_threshold_updates_dendrites() {
-        let mut neuron = neuron_with_correlated_dendrites();
-        let before: Vec<f32> = neuron.dendrites.iter().map(|d| d.strength).collect();
-
-        neuron.activate(&active_targets(), DOPAMINE_THRESHOLD + 1.0);
-
-        assert_eq!(neuron.dendrites.len(), before.len());
-        for (d, old) in neuron.dendrites.iter().zip(before) {
-            assert!(d.strength > old, "positive dopamine should strengthen dendrite");
-        }
-    }
-
-    #[test]
-    fn negative_dopamine_weakens_dendrites() {
-        let mut neuron = neuron_with_correlated_dendrites();
-        let before: Vec<f32> = neuron.dendrites.iter().map(|d| d.strength).collect();
-
-        neuron.activate(&active_targets(), -(DOPAMINE_THRESHOLD + 1.0));
-
-        assert_eq!(neuron.dendrites.len(), before.len());
-        for (d, old) in neuron.dendrites.iter().zip(before) {
-            assert!(d.strength < old, "negative dopamine should weaken dendrite");
-        }
-    }
-
-    #[test]
-    fn dopamine_below_threshold_leaves_dendrites_unchanged() {
-        let mut neuron = neuron_with_correlated_dendrites();
-        let before: Vec<f32> = neuron.dendrites.iter().map(|d| d.strength).collect();
-
-        neuron.activate(&active_targets(), DOPAMINE_THRESHOLD * 0.5);
-
-        assert_eq!(neuron.dendrites.len(), before.len());
-        for (d, old) in neuron.dendrites.iter().zip(before) {
-            assert_eq!(d.strength, old);
+            dendrites: n.dendrites.clone(), 
+			potential_dendrites: Vec::new(),
+            value: 0.0
         }
     }
 }

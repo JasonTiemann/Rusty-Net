@@ -1,8 +1,10 @@
+use rand::RngExt;
+
 use crate::constants::{
-    DENDRITE_CORRELATION_DECAY, DENDRITE_GEN_STRENGTH, DENDRITE_MAX_STRENGTH,
-    DENDRITE_STRENGTHEN_FACTOR, DOPAMINE_LEARNING_RATE, TOTAL_NEURONS,
+    DENDRITE_CORRELATION_DECAY, DENDRITE_GEN_STRENGTH, DENDRITE_MAX_STRENGTH, DENDRITE_STRENGTH_MUTATION_RANGE, DENDRITE_STRENGTHEN_FACTOR, DOPAMINE_LEARNING_RATE, TOTAL_NEURONS,
 };
 
+#[derive(Clone)]
 pub struct Dendrite {
     pub target: usize,
     pub strength: f32,
@@ -21,8 +23,15 @@ impl Dendrite {
     pub fn adjust_correlation(&mut self, last_fire: &[bool; TOTAL_NEURONS], self_fire: bool) {
         if let Some(correlation) = &mut self.correlation {
             *correlation *= 1.0 - DENDRITE_CORRELATION_DECAY;
-            *correlation += (if last_fire[self.target] == self_fire {1.0} else {-1.0}) * DENDRITE_STRENGTHEN_FACTOR;
-            *correlation = (*correlation).clamp(-1.0, 1.0);
+
+			if !self_fire {
+				return;
+			}
+
+			if last_fire[self.target] {
+				*correlation += DENDRITE_STRENGTHEN_FACTOR;
+				*correlation = (*correlation).clamp(0.0, 1.0);
+			} 
         }
     }
 
@@ -45,4 +54,9 @@ impl Dendrite {
 
         0.0
     }
+
+	pub fn mutate(&mut self){
+		self.strength += rand::rng().random_range(-DENDRITE_STRENGTH_MUTATION_RANGE..DENDRITE_STRENGTH_MUTATION_RANGE).clamp(0.0, 1.0);
+		self.strength = self.strength.clamp(0.0, 1.0);
+	}
 }
