@@ -22,9 +22,9 @@ pub const THRESHOLD_MUTATION_RANGE: f32 = 0.1;
 // ---- Homeostasis ----
 /// Target firing probability per tick (~20 Hz at 1 ms ticks).
 pub const TARGET_FIRING_PROB: f32 = 0.02;
-pub const RATE_TAU_MS: f32 = 1000.0;
+pub const RATE_TAU_MS: f32 = 5000.0;
 /// Threshold change per tick per unit of (rate - target).
-pub const THRESHOLD_ADAPT_RATE: f32 = 0.02;
+pub const THRESHOLD_ADAPT_RATE: f32 = 0.001;
 
 // ---- Input / output coding ----
 /// Spike probability per tick of an input neuron at input value 1.0 (Poisson coding).
@@ -90,3 +90,13 @@ pub const GROW_PROB: f32 = 0.05;
 /// Promotion is only allowed while the slow reward trace is above this.
 pub const PROMOTE_DOPAMINE_GATE: f32 = 0.2;
 pub const REWARD_TRACE_TAU_MS: f32 = 1000.0;
+
+// ---- Bounded adaptation (keeps long runs from drifting away from the evolved behaviour) ----
+/// Adaptive thresholds stay within these factors of the genome's threshold.
+pub const HOMEOSTASIS_MIN_FACTOR: f32 = 0.75;
+pub const HOMEOSTASIS_MAX_FACTOR: f32 = 1.5;
+/// Learned weights stay within these factors of their inherited strength.
+pub const LEARNED_WEIGHT_MIN_FACTOR: f32 = 0.3;
+pub const LEARNED_WEIGHT_MAX_FACTOR: f32 = 3.0;
+/// Max synapses a neuron may gain on top of its inherited wiring during its lifetime.
+pub const MAX_EXTRA_SYNAPSES: usize = 3;

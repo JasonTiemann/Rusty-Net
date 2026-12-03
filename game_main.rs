@@ -21,7 +21,9 @@ use macroquad::prelude::*;
 const TASK_NAME: &str = "game";
 /// Game seconds per simulation step (one brain tick each).
 pub const FRAME_DT: f32 = 1.0 / 60.0;
-const EPISODE_SECS: f32 = 60.0;
+/// Long enough that homeostasis and in-lifetime learning have time to show their effect;
+/// otherwise evolution only ever sees (and optimises) a brain's first minute.
+const EPISODE_SECS: f32 = 120.0;
 pub const EPISODE_FRAMES: usize = (EPISODE_SECS / FRAME_DT) as usize;
 
 fn base_conf(title: &str, w: i32, h: i32) -> Conf {
@@ -40,7 +42,7 @@ fn base_conf(title: &str, w: i32, h: i32) -> Conf {
 }
 
 fn evo_config() -> EvoConfig {
-    EvoConfig { population: 48, episodes: 3, ..Default::default() }
+    EvoConfig { population: 48, episodes: 2, ..Default::default() }
 }
 
 /// One episode of one brain in one game. Used by both the headless and the visual evolution.

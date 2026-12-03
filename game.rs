@@ -200,7 +200,7 @@ impl Game {
         // 5. Handle touching food (eat -> positive dopamine) and enemies (harm -> negative dopamine)
         // Hunger grows every second without food and drains dopamine
         self.agent.hunger += dt;
-        brain.dopamine_add(-HUNGER_DOPAMINE_DRAIN_PER_SEC * dt * self.agent.hunger);
+        brain.dopamine_add(-HUNGER_DOPAMINE_DRAIN_PER_SEC * dt * (self.agent.hunger / HUNGER_INPUT_MAX_SECS).min(1.0) * HUNGER_INPUT_MAX_SECS);
 
         let mut rng = ::rand::rng();
         for food in &mut self.foods {

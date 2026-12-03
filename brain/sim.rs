@@ -54,6 +54,8 @@ pub struct Simulation {
     s_pre: Vec<u32>,
     s_post: Vec<u32>, // FREE when unused
     s_w: Vec<f32>,
+    /// Inherited (genome / promotion-time) strength; learning is bounded around it.
+    s_w0: Vec<f32>,
     s_elig: Vec<f32>,
     s_elig_t: Vec<u32>,
     s_delay: Vec<u8>,
@@ -62,6 +64,8 @@ pub struct Simulation {
     out_len: Vec<u16>,
     in_idx: Vec<u32>,
     in_len: Vec<u16>,
+    /// Incoming synapse count at construction (growth is capped relative to it).
+    in_len0: Vec<u16>,
     live: usize,
 
     // ---- candidate pool (learning only): index = neuron * CAND_POOL + slot ----
@@ -114,6 +118,7 @@ impl Simulation {
             s_pre: vec![0; max_syn],
             s_post: vec![FREE; max_syn],
             s_w: vec![0.0; max_syn],
+            s_w0: vec![0.0; max_syn],
             s_elig: vec![0.0; max_syn],
             s_elig_t: vec![0; max_syn],
             s_delay: vec![1; max_syn],
@@ -122,6 +127,7 @@ impl Simulation {
             out_len: vec![0; N],
             in_idx: vec![0; N * IN_CAP],
             in_len: vec![0; N],
+            in_len0: vec![0; N],
             live: 0,
             cand_pre: vec![0; cand],
             cand_corr: vec![0.0; cand],
@@ -142,6 +148,7 @@ impl Simulation {
                 s.add_synapse(pre, post, syn.weight, syn.delay);
             }
         }
+        s.in_len0 = s.in_len.clone();
         if learning {
             for post in INPUT_NEURONS..N {
                 for c in 0..CAND_POOL {
@@ -218,6 +225,7 @@ impl Simulation {
         self.s_pre[si] = pre as u32;
         self.s_post[si] = post as u32;
         self.s_w[si] = w.clamp(0.0, DENDRITE_MAX_STRENGTH);
+        self.s_w0[si] = self.s_w[si];
         self.s_elig[si] = 0.0;
         self.s_elig_t[si] = self.tick;
         self.s_delay[si] = delay.clamp(1, max_delay_ticks());
@@ -335,7 +343,10 @@ impl Simulation {
                 self.rate[i] += (fire as u8 as f32 - self.rate[i]) * self.rate_alpha;
                 self.thr[i] = (self.thr[i]
                     + THRESHOLD_ADAPT_RATE * (self.rate[i] - self.hyper.target_rate))
-                    .clamp(THRESHOLD_MIN, THRESHOLD_MAX);
+                    .clamp(
+                        (self.thr_base[i] * HOMEOSTASIS_MIN_FACTOR).max(THRESHOLD_MIN),
+                        (self.thr_base[i] * HOMEOSTASIS_MAX_FACTOR).min(THRESHOLD_MAX),
+                    );
                 fire
             };
             if fire {
@@ -449,7 +460,11 @@ impl Simulation {
             }
             self.s_elig[s] = e;
             self.s_elig_t[s] = t;
-            self.s_w[s] = (self.s_w[s] + gain * e).clamp(0.0, DENDRITE_MAX_STRENGTH);
+            // Learning may only move a synapse within a band around its inherited strength, so
+            // a long run of bad luck (or constant punishment) can't erase evolved wiring.
+            let w0 = self.s_w0[s];
+            self.s_w[s] = (self.s_w[s] + gain * e)
+                .clamp(w0 * LEARNED_WEIGHT_MIN_FACTOR, (w0 * LEARNED_WEIGHT_MAX_FACTOR).min(DENDRITE_MAX_STRENGTH));
         }
     }
 
@@ -471,8 +486,12 @@ impl Simulation {
                 self.remove_synapse(s);
             }
 
+            // Structural growth is capped relative to the inherited wiring and only happens while
+            // rewards are arriving, so a long run can't fill the net with random synapses.
+            let room = (self.in_len[post] as usize) < self.in_len0[post] as usize + MAX_EXTRA_SYNAPSES;
+
             // Promote.
-            if gate_open {
+            if gate_open && room {
                 for _ in 0..MAX_PROMOTIONS_PER_PASS {
                     let mut best: Option<(usize, f32)> = None;
                     for c in 0..CAND_POOL {
@@ -509,7 +528,7 @@ impl Simulation {
             }
 
             // Random growth.
-            if self.rng.chance(self.hyper.grow_prob) {
+            if gate_open && room && self.rng.chance(self.hyper.grow_prob) {
                 if let Some(pre) = self.random_pre(post) {
                     let (w, d) = (self.syn_strength_for(pre, PROMOTED_STRENGTH), self.random_delay());
                     self.add_synapse(pre, post, w, d);
