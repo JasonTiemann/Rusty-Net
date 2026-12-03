@@ -21,13 +21,13 @@ impl SpikeEnvelope {
 
     pub fn update(&mut self, spikes: &[f32; OUTPUT_NEURONS]) -> [f32; OUTPUT_NEURONS] {
         for (level, &spike) in self.level.iter_mut().zip(spikes) {
-            let rate = if spike > 0.5 {
+            // `spike` is a firing-rate trace in 0..1 from the brain.
+            let rate = if spike > *level {
                 SYNTH_ENV_ATTACK
             } else {
                 SYNTH_ENV_RELEASE
             };
-            let target = if spike > 0.5 { 1.0 } else { 0.0 };
-            *level += (target - *level) * rate;
+            *level += (spike - *level) * rate;
         }
         self.level
     }

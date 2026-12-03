@@ -33,24 +33,11 @@ pub const MASTER_GAIN: f32 = 0.5;
 // ---- Net ----
 pub const INPUT_NEURONS: usize = AUDIO_BANDS;
 pub const OUTPUT_NEURONS: usize = AUDIO_BANDS;
-pub const TOTAL_NEURONS: usize = (INPUT_NEURONS + OUTPUT_NEURONS) * 3;
-
-pub const TRIGGER_THRESHOLD: f32 = 3.0;
-pub const INPUT_NEURON_BASE_THRESHOLD: f32 = 0.5;
-pub const BASELINE_REGRESSION_SPEED: f32 = 0.1;
-
-pub const STARTING_DENDRITE_COUNT: usize = 8;
-pub const DENDRITE_STRENGTHEN_FACTOR: f32 = 0.1;
-pub const DENDRITE_GEN_STRENGTH: f32 = 1.0;
-pub const DENDRITE_MAX_STRENGTH: f32 = 5.0;
-pub const POTENTIAL_DENDRITE_ACCEPT_THRESHOLD: f32 = 0.5;
-pub const DENDRITE_CORRELATION_DECAY: f32 = 0.00001;
-
-pub const DOPAMINE_LEARNING_RATE: f32 = 0.01;
-pub const DOPAMINE_MULTI: f32 = 10.0;
-pub const DOPAMINE_REGRESS_RATE: f32 = 0.001;
-pub const DOPAMINE_THRESHOLD: f32 = 1.0;
-
-pub const NEURON_HISTORY_LENGTH: usize = 50;
-
-pub const THRESHOLD_MUTATION_RANGE: f32 = 0.1;
+/// Hidden neurons between the input bands and the output oscillators. Bigger = more capacity, slower.
+pub const HIDDEN_NEURONS: usize = 1024;
+pub const TOTAL_NEURONS: usize = INPUT_NEURONS + HIDDEN_NEURONS + OUTPUT_NEURONS;
+/// Denser starting wiring than the shared default, since the net is much larger.
+pub const STARTING_DENDRITE_COUNT: usize = 16;
+/// Weaker starting synapses: with this many recurrent connections the shared default reverberates
+/// (noisy even in silence); at 0.5 the net is dead. 0.7 starts sparse but responsive.
+pub const DENDRITE_GEN_STRENGTH: f32 = 0.7;

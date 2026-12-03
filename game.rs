@@ -384,6 +384,33 @@ impl Game {
         inputs
     }
 
+    /// Compact rendering of the whole arena into a `scale`-sized tile at (ox, oy), used to show
+    /// many agents at once.
+    pub fn draw_mini(&self, ox: f32, oy: f32, scale: f32, body: Color) {
+        draw_rectangle(ox, oy, ARENA_WIDTH * scale, ARENA_HEIGHT * scale, Color::from_rgba(18, 22, 30, 255));
+        let p = |x: f32, y: f32| (ox + x * scale, oy + y * scale);
+        for food in &self.foods {
+            let (x, y) = p(food.x, food.y);
+            draw_circle(x, y, (FOOD_RADIUS * scale).max(1.5), Color::from_rgba(70, 220, 110, 255));
+        }
+        for enemy in &self.enemies {
+            let (x, y) = p(enemy.x, enemy.y);
+            draw_circle(x, y, (ENEMY_RADIUS * scale).max(1.5), Color::from_rgba(235, 65, 65, 255));
+        }
+        let (x, y) = p(self.agent.x, self.agent.y);
+        let color = if self.agent.hurt_cooldown > 0.0 { ORANGE } else { body };
+        let r = (AGENT_RADIUS * scale).max(2.0);
+        draw_circle(x, y, r, color);
+        draw_line(
+            x,
+            y,
+            x + self.agent.angle.cos() * r * 1.4,
+            y + self.agent.angle.sin() * r * 1.4,
+            1.5,
+            WHITE,
+        );
+    }
+
     pub fn draw(&self, brain: &BrainControl) {
         clear_background(Color::from_rgba(18, 22, 30, 255));
 

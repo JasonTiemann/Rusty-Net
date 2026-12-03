@@ -1,4 +1,3 @@
-use crate::brain::neuron::base_neuron::BaseNeuron;
 use crate::brain::neuron::dendrite::Dendrite;
 use crate::constants::{
     BASELINE_REGRESSION_SPEED, 
@@ -12,10 +11,11 @@ pub struct LearningNeuron{
     pub dendrites: Vec<Dendrite>,
     pub potential_dendrites: Vec<Dendrite>,
     pub value: f32,
+	pub learning: bool,
 }
 
 impl LearningNeuron{
-    pub fn new(dendrite_targets: &Vec<usize>, chromosome: usize) -> Self{
+    pub fn new(dendrite_targets: &Vec<usize>, learning: Option<bool>) -> Self{
         let mut dendrites = (0..TOTAL_NEURONS).map(|dt| Dendrite::new(dt, true)).collect::<Vec<Dendrite>>();
 		let potential_dendrites = dendrites.extract_if(.., |d| !dendrite_targets.contains(&d.target)).collect::<Vec<Dendrite>>();
         dendrites.iter_mut().for_each(|d| d.correlation = Some(1.0));
@@ -23,6 +23,7 @@ impl LearningNeuron{
             dendrites,
             potential_dendrites,
             value: 0.0,
+			learning: learning.unwrap_or(true),
         }
     }
 
@@ -51,20 +52,13 @@ impl LearningNeuron{
         self.potential_dendrites.extend(downgraded_dendrites);
 	}
 
-
-    pub fn activate(&mut self, prior_activations: &[bool;TOTAL_NEURONS], dopamine: f32) -> bool {
-        // Gather inputs
-        for dendrite in &self.dendrites{
-            self.value += dendrite.get_output(prior_activations);
-        }
-		let active = self.value >= TRIGGER_THRESHOLD;
-
+	pub fn learn(&mut self, is_active: bool, prior_activations: &[bool;TOTAL_NEURONS], dopamine: f32){
 		// Adjust correlations
 		for dendrite in &mut self.dendrites{
-			dendrite.adjust_correlation(prior_activations, active);
+			dendrite.adjust_correlation(prior_activations, is_active);
 		}
 		for dendrite in &mut self.potential_dendrites{
-			dendrite.adjust_correlation(prior_activations, active);
+			dendrite.adjust_correlation(prior_activations, is_active);
 		}
 
 		if dopamine > DOPAMINE_THRESHOLD || dopamine < -DOPAMINE_THRESHOLD {
@@ -73,6 +67,19 @@ impl LearningNeuron{
 			}
 			
 			self.reorg_dendrites();
+		}
+	}
+
+
+    pub fn activate(&mut self, prior_activations: &[bool;TOTAL_NEURONS], dopamine: f32) -> bool {
+        // Gather inputs
+        for dendrite in &self.dendrites{
+            self.value += dendrite.get_output(prior_activations);
+        }
+		let active = self.value >= TRIGGER_THRESHOLD;
+
+		if self.learning {
+			self.learn(active, prior_activations, dopamine);
 		}
 
 		// Determine output and regress to mean
@@ -99,18 +106,8 @@ impl LearningNeuron{
 		LearningNeuron{
 			dendrites,
 			potential_dendrites: Vec::new(),
-			value: 0.0
+			value: 0.0,
+			learning: n1.learning || n2.learning,
 		}
 	}
-}
-
-
-impl LearningNeuron{
-    pub fn from_base(n: BaseNeuron) -> Self{
-        Self { 
-            dendrites: n.dendrites.clone(), 
-			potential_dendrites: Vec::new(),
-            value: 0.0
-        }
-    }
 }

@@ -98,7 +98,9 @@ impl Encoder {
 
         mags.map(|m| {
             let db = 20.0 * (m.max(1e-9) / self.peak).log10();
-            (1.0 + db / ENCODER_RANGE_DB).clamp(0.0, 1.0)
+            // Squared knee: faint bands stay (nearly) silent now that inputs are rate-coded.
+            let v = (1.0 + db / ENCODER_RANGE_DB).clamp(0.0, 1.0);
+            v * v
         })
     }
 }

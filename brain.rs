@@ -1,45 +1,75 @@
-// Holds all the neurons, controls the tick speed and dopamine
+// Owns the simulation, the thread it can run on, and the lock-free control surface
+// (inputs, outputs, dopamine) shared with the outside world.
+#![allow(dead_code)]
 mod dopamine;
-mod neuron;
+#[allow(dead_code)]
+pub mod evolution;
+#[allow(dead_code)]
+pub mod genome;
+pub mod rng;
+mod sim;
 
-use crate::brain::neuron::Neuron;
-use crate::constants::{
-    INPUT_NEURONS, OUTPUT_NEURONS, TOTAL_NEURONS, STARTING_DENDRITE_COUNT
-};
+use crate::constants::{INPUT_NEURONS, OUTPUT_NEURONS};
 use dopamine::Dopamine;
-use rand::seq::IteratorRandom;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+pub use genome::Genome;
+pub use sim::Simulation;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+#[inline]
+fn load(a: &AtomicU32) -> f32 {
+    f32::from_bits(a.load(Ordering::Relaxed))
+}
+#[inline]
+fn store(a: &AtomicU32, v: f32) {
+    a.store(v.to_bits(), Ordering::Relaxed);
+}
+
+/// Cheap, cloneable, lock-free handle for feeding the brain and reading it back.
 #[derive(Clone)]
 pub struct BrainControl {
-    inputs: Arc<Mutex<[f32; INPUT_NEURONS]>>,
-    outputs: Arc<Mutex<[f32; OUTPUT_NEURONS]>>,
+    inputs: Arc<[AtomicU32; INPUT_NEURONS]>,
+    outputs: Arc<[AtomicU32; OUTPUT_NEURONS]>,
     dopamine: Dopamine,
 }
+
 impl BrainControl {
+    pub fn new() -> Self {
+        Self {
+            inputs: Arc::new(std::array::from_fn(|_| AtomicU32::new(0))),
+            outputs: Arc::new(std::array::from_fn(|_| AtomicU32::new(0))),
+            dopamine: Dopamine::new(),
+        }
+    }
+
+    /// Inputs are always clamped to [0, 1].
     pub fn set_inputs(&self, v: [f32; INPUT_NEURONS]) {
-        *self.inputs.lock().unwrap() = v;
+        for (a, x) in self.inputs.iter().zip(v) {
+            store(a, x.clamp(0.0, 1.0));
+        }
     }
     pub fn set_input(&self, i: usize, v: f32) {
-        self.inputs.lock().unwrap()[i] = v;
+        store(&self.inputs[i], v.clamp(0.0, 1.0));
     }
     pub fn get_inputs(&self) -> [f32; INPUT_NEURONS] {
-        *self.inputs.lock().unwrap()
+        std::array::from_fn(|i| load(&self.inputs[i]))
+    }
+    pub fn nudge_input(&self, i: usize, d: f32) {
+        let _ = self.inputs[i].try_update(Ordering::Relaxed, Ordering::Relaxed, |b| {
+            Some((f32::from_bits(b) + d).clamp(0.0, 1.0).to_bits())
+        });
     }
 
+    /// Outputs are leaky firing-rate traces in [0, 1]; a slow reader never misses activity.
     pub fn set_outputs(&self, v: [f32; OUTPUT_NEURONS]) {
-        *self.outputs.lock().unwrap() = v;
+        for (a, x) in self.outputs.iter().zip(v) {
+            store(a, x);
+        }
     }
     pub fn get_outputs(&self) -> [f32; OUTPUT_NEURONS] {
-        *self.outputs.lock().unwrap()
-    }
-
-    pub fn nudge_input(&self, i: usize, d: f32) {
-        let mut g = self.inputs.lock().unwrap();
-        g[i] = (g[i] + d).clamp(0.0, 1.0);
+        std::array::from_fn(|i| load(&self.outputs[i]))
     }
 
     pub fn dopamine_up(&self) {
@@ -60,66 +90,46 @@ impl BrainControl {
 }
 
 pub struct Brain {
-    neurons: Option<[Neuron; TOTAL_NEURONS]>,
+    sim: Option<Box<Simulation>>,
     control: BrainControl,
     is_running: Arc<AtomicBool>,
-    handle: Option<JoinHandle<[Neuron; TOTAL_NEURONS]>>,
-    last_frame: Option<[bool; TOTAL_NEURONS]>,
+    handle: Option<JoinHandle<Box<Simulation>>>,
 }
 
 impl Brain {
     pub fn new(is_learning: bool) -> Self {
-        let mut rng = rand::rng();
-        let neurons: [Neuron; TOTAL_NEURONS] = std::array::from_fn(|i| {
-            if i < INPUT_NEURONS {
-                Neuron::new_input(i)
-            } else {
-                let targets = (0..TOTAL_NEURONS).sample(&mut rng, STARTING_DENDRITE_COUNT);
+        Self::with_seed(is_learning, rand::random::<u64>())
+    }
 
-                if is_learning {
-                    Neuron::new_learning(&targets)
-                } else {
-                    Neuron::new_base(&targets)
-                }
-            }
-        });
+    /// Same seed => same wiring and same dynamics (given the same inputs and dopamine).
+    pub fn with_seed(is_learning: bool, seed: u64) -> Self {
+        Self::from_simulation(Simulation::new(seed, is_learning))
+    }
 
+    pub fn from_genome(genome: &Genome, is_learning: bool, seed: u64) -> Self {
+        Self::from_simulation(Simulation::from_genome(genome, seed, is_learning))
+    }
+
+    fn from_simulation(sim: Simulation) -> Self {
         Self {
-            neurons: Some(neurons),
+            sim: Some(Box::new(sim)),
+            control: BrainControl::new(),
             is_running: Arc::new(AtomicBool::new(false)),
             handle: None,
-            control: BrainControl {
-                inputs: Arc::new(Mutex::new([0.0; INPUT_NEURONS])),
-                outputs: Arc::new(Mutex::new([0.0; OUTPUT_NEURONS])),
-                dopamine: Dopamine::new(),
-            },
-            last_frame: None,
         }
     }
 
-	fn step(neurons: &mut [Neuron; TOTAL_NEURONS], last_run: [bool; TOTAL_NEURONS], inputs: [f32; INPUT_NEURONS], dopamine: f32) -> [bool; TOTAL_NEURONS] {
-		neurons
-			.each_mut()
-			.map(|n| n.activate(inputs, &last_run, dopamine))
-	}
-
-	/// Advances the brain exactly one tick (synchronously) and returns the output spikes.
-	/// Do not mix with `start_async`.
-	pub fn run_one_frame(&mut self, inputs: [f32; INPUT_NEURONS], dopamine: f32) -> [bool; OUTPUT_NEURONS] {
-		let Some(neurons) = self.neurons.as_mut() else {
-            return [false; OUTPUT_NEURONS];
-        };
-
-		let last_run = self.last_frame.unwrap_or([false; TOTAL_NEURONS]);
-
-		let current_run = Self::step(neurons, last_run, inputs, dopamine);
-		self.last_frame = Some(current_run);
-
-		current_run
-			.last_chunk::<OUTPUT_NEURONS>()
-			.copied()
-			.unwrap_or([false; OUTPUT_NEURONS])
-	}
+    /// Advances the brain exactly one tick (synchronously) and returns the output firing rates.
+    /// While the async loop is running this just returns the latest published outputs.
+    pub fn run_one_frame(&mut self, inputs: [f32; INPUT_NEURONS], dopamine: f32) -> [f32; OUTPUT_NEURONS] {
+        match self.sim.as_mut() {
+            Some(sim) => {
+                sim.step(&inputs, dopamine);
+                sim.outputs()
+            }
+            None => self.control.get_outputs(),
+        }
+    }
 
     /// Runs the brain on a background thread as fast as possible.
     pub fn start_async(&mut self) {
@@ -132,43 +142,27 @@ impl Brain {
     }
 
     fn spawn_loop(&mut self, tick: Option<Duration>) {
-        let Some(mut neurons) = self.neurons.take() else {
-            return;
-        };
-
+        let Some(mut sim) = self.sim.take() else { return };
         self.is_running.store(true, Ordering::Release);
-
         let running = Arc::clone(&self.is_running);
-        let local_control = self.control.clone();
+        let control = self.control.clone();
 
         self.handle = Some(thread::spawn(move || {
-            let mut last_run = [false; TOTAL_NEURONS];
-
             let mut next_tick = Instant::now();
-
             while running.load(Ordering::Acquire) {
                 if let Some(period) = tick {
-                    // Sleep until the next tick boundary; if we fell behind, resync instead of bursting.
                     next_tick += period;
-                    let now = Instant::now();
-                    if next_tick > now {
-                        thread::sleep(next_tick - now);
-                    } else {
-                        next_tick = now;
+                    wait_until(next_tick, &running);
+                    if Instant::now() > next_tick + period {
+                        next_tick = Instant::now(); // fell behind: resync instead of bursting
                     }
                 }
-                let input_snapshot = local_control.get_inputs();
-                let dope = local_control.step_dopamine();
-                let current_run = Self::step(&mut neurons, last_run, input_snapshot, dope);
-
-				if let Some(&output) = current_run.last_chunk::<OUTPUT_NEURONS>() {
-					local_control.set_outputs(output.map(|b| if b {1.0} else {0.0}));
-                }
-
-                last_run = current_run;
+                let inputs = control.get_inputs();
+                let dopamine = control.step_dopamine();
+                sim.step(&inputs, dopamine);
+                control.set_outputs(sim.outputs());
             }
-
-            neurons
+            sim
         }));
     }
 
@@ -176,10 +170,19 @@ impl Brain {
         self.control.clone()
     }
 
+    /// The current genome (None while the async loop owns the simulation).
+    pub fn get_genome(&self) -> Option<Genome> {
+        self.sim.as_ref().map(|s| s.get_genome())
+    }
+
+    /// Stops the async loop and takes the simulation back (full state preserved).
     pub fn stop(&mut self) {
         self.is_running.store(false, Ordering::Release);
         if let Some(handle) = self.handle.take() {
-            self.neurons = Some(handle.join().unwrap());
+            match handle.join() {
+                Ok(sim) => self.sim = Some(sim),
+                Err(_) => eprintln!("brain thread panicked; simulation state lost"),
+            }
         }
     }
 }
@@ -187,5 +190,22 @@ impl Brain {
 impl Drop for Brain {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Sleeps for the bulk of the wait, then spins for the last ~2 ms (OS sleep granularity is coarse).
+fn wait_until(deadline: Instant, running: &AtomicBool) {
+    const SPIN: Duration = Duration::from_millis(2);
+    loop {
+        let now = Instant::now();
+        if now >= deadline || !running.load(Ordering::Relaxed) {
+            return;
+        }
+        let left = deadline - now;
+        if left > SPIN {
+            thread::sleep(left - SPIN);
+        } else {
+            std::hint::spin_loop();
+        }
     }
 }

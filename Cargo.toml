@@ -16,7 +16,7 @@ ringbuf = "0.4"
 realfft = "3"
 
 [[bin]]
-name = "rusty-net"
+name = "game-net"
 path = "game_main.rs"
 
 [[bin]]
