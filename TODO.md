@@ -4,7 +4,7 @@ Combined from three audits (performance, biological realism, correctness/API). I
 
 ## 1. Learning rule (highest impact)
 
-- [ ] **Stop rewarding shared silence.** `Dendrite::adjust_correlation` (dendrite.rs ~L21–27) treats `last_fire[target] == self_fire` as a match, so "both silent" counts. With sparse firing nearly every pair saturates at +1 within ~10 ticks.
+- [x] **Stop rewarding shared silence.** `Dendrite::adjust_correlation` (dendrite.rs ~L21–27) treats `last_fire[target] == self_fire` as a match, so "both silent" counts. With sparse firing nearly every pair saturates at +1 within ~10 ticks.
   - Update only when the presynaptic neuron fired: potentiate if post fires, depress if not.
   - Better: replace with STDP using pre/post spike traces, updated only on spike events (also cheaper).
 - [ ] **Fix promotion flooding.** On the first dopamine event, `reorg_dendrites` promotes almost every potential dendrite (all 87 candidates per neuron pass the 0.5 threshold) at strength 1.0 against a firing threshold of 3.0, which should cause runaway firing everywhere.
@@ -38,6 +38,14 @@ Combined from three audits (performance, biological realism, correctness/API). I
 - [ ] **Drop the all-to-all candidate pool.** `LearningNeuron::new` builds a `Dendrite` for every one of `TOTAL_NEURONS` neurons and moves unused ones into `potential_dendrites`: O(N²) memory, and `adjust_correlation` runs over all N candidates every tick (O(N²) work) even though the brain is mostly silent (real cortex: ~1–5% spiking, sparse connectivity).
   - Keep a small random candidate pool per neuron and resample/rotate it periodically, or track only pairs that actually co-fire.
   - Every few hundred ticks, prune weak synapses and grow a few random new ones.
+  - Design for the pool:
+    - Fixed size per neuron (e.g. 8–32), preallocated; no `extract_if` allocations.
+    - Candidates are lightweight: `{ target: u32, correlation: f32, last_update: u32 }`. No strength until promoted.
+    - Update a candidate only when its target fired (target fired + self fired → potentiate; target fired + self silent → depress). Apply decay lazily from `last_update` instead of touching every candidate every tick.
+    - Promote in a periodic maintenance pass (every K ticks), gated on dopamine and on sustained high correlation (slow-moving average), capped at 1–2 promotions per neuron per pass (also fixes promotion flooding in §1).
+    - Refill emptied slots with fresh random targets drawn from all neurons (enables recurrence, see §2), excluding self, current active dendrites and existing candidates. Optionally bias toward neurons that actually fire; silent neurons can never correlate.
+    - Alternative: a sparse `HashMap<(post, pre), f32>` updated only on co-firing within a window, with eviction of entries that don't grow. Cheaper when firing is sparse, but memory is harder to bound and it's harder to keep deterministic.
+    - If moving to struct-of-arrays, candidates become flat arrays (`cand_target`, `cand_corr`) indexed by `neuron * POOL + slot`.
 - [ ] **Event-driven (push, not poll).** Currently every neuron loops over every dendrite and checks `last_fire[target]`; cost scales with synapse count. Store outgoing connections per neuron (axon list, ideally CSR layout); when neuron j spikes, add its weight to its targets' accumulators. Cost then scales with spikes (typically 20–100× fewer).
 - [ ] **Data-oriented layout.** Replace `[Neuron; N]` of enums holding `Vec<Dendrite>` (with `Option<f32>` correlations; pointer chasing and branching) with flat struct-of-arrays, e.g.:
   ```rust
@@ -73,9 +81,35 @@ Combined from three audits (performance, biological realism, correctness/API). I
 - [ ] **Reproducibility.** `rand::rng()` isn't seedable. Pass a seeded RNG into `new` so experiments can be repeated.
 - [ ] **Input clamping consistency.** `nudge_input` clamps to [0,1] but `set_input`/`set_inputs` don't.
 
-## 5. Cleanup / unused code
+## 5. Evolution
+
+Currently there is only per-dendrite `mutate()` (via `Neuron::mutate`, `BaseNeuron`, `LearningNeuron`); there is no population, fitness, selection or reproduction.
+
+- [ ] **Fix `Dendrite::mutate`.** It calls `.clamp(0.0, 1.0)` on the random delta, so every negative delta becomes 0 and strength can only drift upward. Clamp the resulting strength only (and use the same range as the learning clamp, `±DENDRITE_MAX_STRENGTH`, if inhibitory weights are allowed).
+- [ ] **Define a genome.** A serialisable description of a brain, separate from runtime state:
+  - Per-neuron connection list (`target`, initial strength), neuron type (excitatory/inhibitory), and per-neuron parameters (threshold, leak).
+  - Global hyperparameters (learning rate, correlation decay, candidate pool size, dopamine decay), so evolution can tune the learning rule itself.
+  - Do not include learned/transient state (membrane potential, correlations, eligibility) unless doing Lamarckian inheritance (see below).
+  - Complete the existing `get_genome` / `from_base` plumbing (and remove its unused parameter, see §6).
+- [ ] **Population loop.** Run N brains (in parallel, one thread each or rayon) against the same task for a fixed number of ticks/episodes, then score them.
+  - Keep each brain's simulation independent (no shared mutable state; needs the `Simulation` refactor in §4).
+  - Seeded RNG per individual for reproducibility (§4).
+- [ ] **Fitness function.** Task score from the game/audio environments, averaged over several episodes/seeds to cut noise. Consider penalties for dead (silent) and saturated (runaway) networks, and a small cost on synapse count for sparsity.
+- [ ] **Selection.** Start simple: elitism (keep top k unchanged) plus tournament selection. Add speciation/fitness sharing later if the population converges too early.
+- [ ] **Variation operators.**
+  - Weight mutation: Gaussian perturbation on a fraction of synapses.
+  - Structural mutation: add a connection, remove a connection, rewire a target.
+  - Parameter mutation: perturb hyperparameters within sane bounds.
+  - Crossover: combine genomes per neuron (take whole neurons from either parent, since connection indices stay meaningful when neuron count is fixed). Skip crossover at first if it hurts more than it helps.
+- [ ] **Baldwinian vs Lamarckian.** Decide whether learned weights are written back into the genome. Default: Baldwinian (evolve the starting wiring and learning rule; reset learned state each generation), so evolution selects for brains that learn well rather than just brains that happen to start good.
+- [ ] **Evolve the candidate pool settings.** Pool size, promotion threshold and prune/regrow rates (§3) are natural genome parameters.
+- [ ] **Checkpointing.** Save best genome(s) and generation stats to disk (e.g. serde + JSON/bincode) so runs can resume and results can be replayed.
+- [ ] **Metrics/logging.** Per generation: best/mean/worst fitness, mean firing rate, synapse count, diversity (genome distance). Needed to tell whether evolution is actually progressing.
+
+## 6. Cleanup / unused code
 
 - [ ] `BaseNeuron::get_genome` has an unused parameter.
 - [ ] Unused `crossterm` imports and `Feedback` in `dopamine.rs`.
 - [ ] Unused `activation_history` in `InputNeuron`.
 - [ ] Hardcoded `0.15` in `from_base` → named constant (see §1).
+- [ ] `Dendrite::mutate` clamp bug (see §5).
